@@ -1,7 +1,7 @@
 {
-  "version": "0.1.7",
+  "version": "0.1.8",
   "hashes": {
-    "x86_64-unknown-linux-gnu": "sha256-s1EVKmL7j7qDEDonjknjaXcY3I6TfpkecEOYuwADnG4=",
-    "aarch64-unknown-linux-gnu": "sha256-zym1i/F5+tty0ByO/MR1R3xWJXamg3K1m+Ciy2d5nz8="
+    "x86_64-unknown-linux-gnu": "sha256-wktGwXP4cP1wbi9yC/97vfJsHLpjphwgC2jmC8GfFCU=",
+    "aarch64-unknown-linux-gnu": "sha256-Hy2bk4qMBYM/CroeL3Om9c6sGD9aMRad8mwDaenAKvY="
   }
 }
