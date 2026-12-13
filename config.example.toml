@@ -17,6 +17,8 @@ font_size = 14.0
 # enqueue = ["a", "ctrl-enter"]
 # narrow = ["ctrl-left"]
 # widen = ["ctrl-right"]
+# lyrics_previous = ["alt-up"]
+# lyrics_next = ["alt-down"]
 
 # visual = ["v", "shift-v"]
 # clear = ["shift-d", "ctrl-shift-backspace"]

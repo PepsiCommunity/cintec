@@ -2,6 +2,7 @@ mod config;
 mod desktop;
 mod icons;
 mod library;
+mod lyrics;
 mod metadata;
 mod playback;
 mod recovery;

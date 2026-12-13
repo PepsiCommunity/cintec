@@ -92,6 +92,8 @@ impl Config {
             ("previous", vec!["p"]),
             ("seek_back", vec!["alt-left"]),
             ("seek_forward", vec!["alt-right"]),
+            ("lyrics_previous", vec!["alt-up"]),
+            ("lyrics_next", vec!["alt-down"]),
             ("font_up", vec!["ctrl-=", "ctrl-+"]),
             ("font_down", vec!["ctrl--"]),
             ("font_reset", vec!["ctrl-0"]),

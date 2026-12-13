@@ -8,6 +8,7 @@ license = "GPL-3.0-or-later"
 [dependencies]
 anyhow = "1"
 gpui = { version = "=0.2.2", default-features = false, features = ["wayland", "x11"] }
+id3 = { version = "1.17", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 schemars = "1"

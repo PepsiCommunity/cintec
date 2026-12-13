@@ -3,6 +3,7 @@ use crate::{
     config::{self, Config, Session},
     desktop::{Desktop, Remote, Snapshot},
     library::{self, Node},
+    lyrics::Lyrics,
     playback::{self, Backend, Event},
 };
 use crate::{
@@ -51,6 +52,9 @@ pub struct Player {
     queue: Vec<Entry>,
     metadata: HashMap<PathBuf, TrackInfo>,
     metadata_reader: Reader,
+    lyrics_track: Option<u64>,
+    lyrics_result: Option<Receiver<Option<Lyrics>>>,
+    lyrics: Option<Lyrics>,
     next_id: u64,
     current: Option<usize>,
     detached: Option<Entry>,
@@ -116,6 +120,9 @@ impl Player {
             queue,
             metadata: HashMap::new(),
             metadata_reader,
+            lyrics_track: None,
+            lyrics_result: None,
+            lyrics: None,
             current: if detached.is_some() { None } else { current },
             detached,
             backend: None,
@@ -204,6 +211,30 @@ impl Player {
             .as_ref()
             .or_else(|| self.current.and_then(|i| self.queue.get(i)))
     }
+    fn update_lyrics(&mut self) {
+        let track = self.active_entry().map(|entry| entry.id);
+        if track != self.lyrics_track {
+            self.lyrics = None;
+            self.lyrics_track = track;
+            self.lyrics_result = self.active_entry().map(|entry| {
+                let path = entry.path.clone();
+                let ffprobe = self.config.ffprobe.clone();
+                let (tx, rx) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(Lyrics::read(&path, &ffprobe));
+                });
+                rx
+            });
+        }
+        if let Some(result) = self
+            .lyrics_result
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        {
+            self.lyrics = result;
+            self.lyrics_result = None;
+        }
+    }
     fn queue_summary(&self) -> String {
         let (total, unknown) = crate::metadata::total_duration(
             self.queue
@@ -266,6 +297,11 @@ impl Player {
         self.recovery = None;
         self.resume_guard = None;
         self.position = position;
+        if position == 0.
+            && let Some(lyrics) = &mut self.lyrics
+        {
+            lyrics.reset();
+        }
         self.duration = 0.;
         self.cover = None;
         self.artist.clear();
@@ -300,6 +336,9 @@ impl Player {
         self.playing = false;
         self.position = 0.;
         self.pending_seek = None;
+        if let Some(lyrics) = &mut self.lyrics {
+            lyrics.reset();
+        }
     }
     fn seek(&mut self, position: f64) {
         if !self.loaded || !position.is_finite() {
@@ -310,6 +349,11 @@ impl Player {
         } else {
             f64::MAX
         });
+        if let Some(pending) = &mut self.pending_seek {
+            *pending = position;
+            self.position = position;
+            return;
+        }
         self.send(json!(["seek", position, "absolute+exact"]));
         self.position = position;
         let _ = self.desktop.seeked.send((position * 1_000_000.) as i64);
@@ -595,6 +639,15 @@ impl Player {
             }
             "seek_back" => self.seek(self.position - 5.),
             "seek_forward" => self.seek(self.position + 5.),
+            "lyrics_previous" | "lyrics_next" => {
+                if let Some(position) = self
+                    .lyrics
+                    .as_mut()
+                    .and_then(|lyrics| lyrics.step(self.position, command == "lyrics_next"))
+                {
+                    self.seek(position);
+                }
+            }
             "volume_up" | "volume_down" => {
                 self.config.volume = (self.config.volume
                     + if command == "volume_up" { 5. } else { -5. })
@@ -636,6 +689,7 @@ impl Player {
                 self.library_anchor = None;
                 self.metadata.clear();
                 self.schedule_metadata();
+                self.lyrics_track = None;
                 self.scan();
             }
             "recover" => self.recover(),
@@ -656,9 +710,12 @@ impl Player {
                 | "help"
                 | "dismiss"
                 | "visual"
+                | "lyrics_previous"
+                | "lyrics_next"
         ) {
             self.save();
         }
+        self.update_lyrics();
         cx.notify();
     }
     fn tick(&mut self, cx: &mut Context<Self>) {
@@ -792,7 +849,10 @@ impl Player {
             match event {
                 Event::Property(name, data) => match name.as_str() {
                     "time-pos" => {
-                        if let Some(p) = data.as_f64() {
+                        if self.loaded
+                            && self.pending_seek.is_none()
+                            && let Some(p) = data.as_f64()
+                        {
                             self.position = p;
                         }
                     }
@@ -892,6 +952,7 @@ impl Player {
                 _ => {}
             }
         }
+        self.update_lyrics();
         *self.desktop.state.lock().unwrap() = Snapshot {
             status: if self.sleeping || !self.loaded {
                 "Stopped"
@@ -1467,6 +1528,30 @@ impl Player {
                     .child(div().h_full().w(relative(fraction)).bg(rgb(ACCENT))),
             )
     }
+    fn lyrics_panel(&self) -> impl IntoElement + use<> {
+        let lines = self
+            .lyrics
+            .as_ref()
+            .map_or([""; 4], |lyrics| lyrics.visible_lines(self.position));
+        let height = px(self.config.font_size * 1.5);
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .bg(rgb(PANEL))
+            .px_4()
+            .py_2()
+            .children(lines.into_iter().enumerate().map(|(index, line)| {
+                div()
+                    .h(height)
+                    .flex_shrink_0()
+                    .line_height(height)
+                    .text_center()
+                    .text_color(rgb(if index == 1 { TEXT } else { MUTED }))
+                    .truncate()
+                    .child(line.to_owned())
+            }))
+    }
     fn help_panel(&self) -> impl IntoElement + use<> {
         let descriptions = [
             ("down / up", "Navigate the focused panel"),
@@ -1487,6 +1572,10 @@ impl Player {
             ("stop", "Stop playback"),
             ("next / previous", "Next / previous track"),
             ("seek_back / seek_forward", "Seek five seconds"),
+            (
+                "lyrics_previous / lyrics_next",
+                "Previous / next lyric line",
+            ),
             ("volume_down / volume_up", "Volume ±5%"),
             (
                 "font_down / font_up",
@@ -1589,7 +1678,8 @@ impl Render for Player {
                             .flex_1()
                             .min_w_0()
                             .child(self.queue_panel(cx))
-                            .child(self.transport(cx)),
+                            .child(self.transport(cx))
+                            .child(self.lyrics_panel()),
                     ),
             )
             .child(

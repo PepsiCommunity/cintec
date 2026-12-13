@@ -3,6 +3,7 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 use std::{
     collections::HashMap,
+    io::{BufReader, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -139,12 +140,38 @@ impl Reader {
     }
 }
 fn probe(ffprobe: &str, path: &Path) -> Result<TrackInfo> {
-    let mut child = Command::new(ffprobe).args(["-v", "error", "-select_streams", "a:0", "-show_entries", "format=duration,bit_rate:format_tags=title,artist,album,track,tracknumber:stream=codec_name,duration,sample_rate,bit_rate:stream_tags=title,artist,album,track,tracknumber", "-of", "json"])
-        .arg(path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().context("Cannot run ffprobe (check config.ffprobe)")?;
+    let data = probe_json(
+        ffprobe,
+        path,
+        "format=duration,bit_rate:format_tags=title,artist,album,track,tracknumber:stream=codec_name,duration,sample_rate,bit_rate:stream_tags=title,artist,album,track,tracknumber",
+    )?;
+    Ok(TrackInfo::from_probe(path, &data))
+}
+
+pub fn probe_json(ffprobe: &str, path: &Path, entries: &str) -> Result<Value> {
+    // Embedded lyrics can exceed a pipe buffer while we wait for ffprobe.
+    let mut output = tempfile::tempfile()?;
+    let mut child = Command::new(ffprobe)
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            entries,
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(output.try_clone()?)
+        .stderr(Stdio::null())
+        .spawn()
+        .context("Cannot run ffprobe (check config.ffprobe)")?;
     let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
             _ => {
                 let _ = child.kill();
@@ -152,16 +179,10 @@ fn probe(ffprobe: &str, path: &Path) -> Result<TrackInfo> {
                 anyhow::bail!("Metadata probe timed out");
             }
         }
-    }
-    let output = child.wait_with_output()?;
-    anyhow::ensure!(
-        output.status.success(),
-        "ffprobe could not read audio metadata"
-    );
-    Ok(TrackInfo::from_probe(
-        path,
-        &serde_json::from_slice(&output.stdout)?,
-    ))
+    };
+    anyhow::ensure!(status.success(), "ffprobe could not read audio metadata");
+    output.seek(SeekFrom::Start(0))?;
+    Ok(serde_json::from_reader(BufReader::new(output))?)
 }
 #[cfg(test)]
 mod tests {
