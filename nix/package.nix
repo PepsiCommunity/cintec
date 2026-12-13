@@ -1,45 +1,43 @@
 {
   lib,
-  rustPlatform,
+  stdenv,
+  stdenvNoCC,
+  fetchurl,
+  patchelf,
   makeWrapper,
   mpv,
   ffmpeg,
   dependencies,
 }:
 let
-  manifest = builtins.fromTOML (builtins.readFile ../Cargo.toml);
+  release = lib.importJSON ./release.json;
+  target = stdenv.hostPlatform.config;
+  archive = "cintec-${release.version}-${target}.tar.gz";
+  runtimeLibraries = lib.makeLibraryPath (dependencies.runtimeLibraries ++ [ stdenv.cc.cc.lib ]);
 in
-rustPlatform.buildRustPackage {
-  pname = manifest.package.name;
-  version = manifest.package.version;
+stdenvNoCC.mkDerivation {
+  pname = "cintec";
+  inherit (release) version;
 
-  src = lib.cleanSourceWith {
-    src = ../.;
-    filter = path: type:
-      lib.cleanSourceFilter path type
-      && !(builtins.elem (builtins.baseNameOf path) [
-        "target"
-        "result"
-        ".direnv"
-        ".agents"
-        ".aws"
-        ".codex"
-        "__pycache__"
-      ]);
+  src = fetchurl {
+    url = "https://github.com/PepsiCommunity/cintec/releases/download/v${release.version}/${archive}";
+    hash = release.hashes.${target} or (throw "Cintec has no release archive for ${target}");
   };
 
-  # Registry checksums in Cargo.lock pin every vendored crate. No cargoHash
-  # needs updating when the dependency lock changes.
-  cargoLock.lockFile =
-    if builtins.pathExists ../Cargo.lock then ../Cargo.lock
-    else throw "Cintec: Cargo.lock is missing. Run cargo generate-lockfile in the source checkout and include Cargo.lock in the flake source.";
-
-  nativeBuildInputs = dependencies.nativeBuildInputs ++ [ makeWrapper ];
-  inherit (dependencies) buildInputs;
-  dontUseCmakeConfigure = true;
+  nativeBuildInputs = [ patchelf makeWrapper ];
+  dontConfigure = true;
+  dontBuild = true;
+  dontPatchELF = true;
+  dontStrip = true;
   strictDeps = true;
 
-  postInstall = ''
+  installPhase = ''
+    runHook preInstall
+
+    install -Dm755 cintec "$out/bin/cintec"
+    patchelf --set-interpreter "${stdenv.cc.bintools.dynamicLinker}" \
+      --set-rpath "${runtimeLibraries}" "$out/bin/cintec"
+
     install -Dm644 cintec.desktop "$out/share/applications/cintec.desktop"
     substituteInPlace "$out/share/applications/cintec.desktop" \
       --replace-fail 'Exec=cintec' "Exec=$out/bin/cintec"
@@ -49,13 +47,23 @@ rustPlatform.buildRustPackage {
 
     wrapProgram "$out/bin/cintec" \
       --prefix PATH : ${lib.makeBinPath [ mpv ffmpeg ]} \
-      --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath dependencies.runtimeLibraries}
+      --prefix LD_LIBRARY_PATH : ${runtimeLibraries}
+
+    runHook postInstall
+  '';
+
+  doInstallCheck = stdenv.buildPlatform.canExecute stdenv.hostPlatform;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    XDG_CONFIG_HOME="$TMPDIR" "$out/bin/cintec" --help > /dev/null
+    runHook postInstallCheck
   '';
 
   meta = {
-    description = manifest.package.description;
+    description = "Keyboard-first directory music player";
     license = lib.licenses.gpl3Plus;
-    platforms = lib.platforms.linux;
+    sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
+    platforms = [ "x86_64-linux" "aarch64-linux" ];
     mainProgram = "cintec";
   };
 }

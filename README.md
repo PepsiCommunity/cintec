@@ -107,7 +107,7 @@ nix build .#cintec
 nix run . -- --library "$HOME/Music"
 ```
 
-The package installs a desktop entry and wraps Cîntec with mpv, FFmpeg, and GPUI's runtime libraries. It runs without `nix develop` or additional nix-ld configuration. GPU/Vulkan drivers, fonts, and the Wayland/X11 and D-Bus sessions come from the host system.
+The package downloads the GitHub release archive for the target Linux architecture, verifies its checksum, and patches the binary for Nix. It installs a desktop entry and wraps Cîntec with mpv, FFmpeg, and GPUI's runtime libraries. It runs without `nix develop` or additional nix-ld configuration. GPU/Vulkan drivers, fonts, and the Wayland/X11 and D-Bus sessions come from the host system.
 
 Add this input to your NixOS system flake (replace the local path, or use your repository URL once published):
 
@@ -136,11 +136,11 @@ outputs = { nixpkgs, cintec, ... }: {
 };
 ```
 
-Alternatively, add `cintec.overlays.default` to `nixpkgs.overlays` and install `pkgs.cintec`. Home Manager can use the same package output in `home.packages`. Following your system's `nixpkgs` input shares its package set and toolchain; use a recent nixpkgs with Rust 2024 support.
+Alternatively, add `cintec.overlays.default` to `nixpkgs.overlays` and install `pkgs.cintec`. Home Manager can use the same package output in `home.packages`. Following your system's `nixpkgs` input shares its package set.
 
-**Source preparation:** `Cargo.lock` is included and required for the Nix package. Use `cargo build --locked` to preserve the resolved dependency versions.
+The version and checksums are pinned in `nix/release.json`. To refresh them to the latest stable GitHub release, run `python3 scripts/update-nix-release.py`. If another flake consumes Cîntec, run `nix flake update cintec` there after the updated pin is available in its input.
 
-Keep `Cargo.lock` and `flake.lock` in version control. The package vendors crates using the checksums in `Cargo.lock`, so there is no placeholder `cargoHash` to replace. When using a Git-backed flake, stage the new source/Nix files and lockfiles before building; Nix omits untracked files. A local input locked by another flake must be refreshed with `nix flake update cintec` after source changes.
+Git-backed flakes include tracked files. Use `nix build "path:$PWD#cintec"` when testing a checkout with an untracked release pin.
 
 ## Development on NixOS
 
